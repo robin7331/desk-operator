@@ -4,7 +4,7 @@
 [model]
 id       = "bresun/4k-max"
 name     = "Bresun 4K Max"
-requires = "desk-operator >= 0.5"
+requires = "desk-operator >= 0.6"
 status   = "tested"
 tested   = ["firmware V107 (Dec 2026)"]
 sources  = [

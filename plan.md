@@ -544,7 +544,8 @@ bench part). It should follow the workflow that worked for the IPS3608 in M4.5:
      limits), then `v0.3.1` (IPS3608 firmware notes), `v0.4.0` (captures, sigrok, streams, the
      SLogic32U3) and `v0.5.0` (fixes from a code audit: honest results after a failed close or
      read, setpoints confirmed before the output goes on, script timeouts that can't be caught,
-     tests before a release).
+     tests before a release) and `v0.6.0` (cameras: the `video` connection kind, `mjpeg` streams,
+     `desk stream --latest`, freeze, the Bresun 4K Max).
    - [ ] Run the real install commands on macOS and Windows; CI only ran them against a local copy.
    - [ ] Try a real serial device on macOS and on Windows: no test covers serial there yet.
    - [x] License: MIT OR Apache-2.0 (2026-11-09), so anyone can use desk, also commercially.
