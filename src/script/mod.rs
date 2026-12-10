@@ -19,6 +19,7 @@ pub mod power;
 mod serial;
 mod sigrok;
 pub mod source;
+mod video;
 
 use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex};
@@ -64,6 +65,9 @@ pub struct ScriptSpec<'a> {
     pub connections: &'a Connections,
     pub timeout: Duration,
     pub providers: Arc<Registry>,
+    /// The device's running stream, when this script runs beside it (a command for a streaming
+    /// device whose connections allow that, see `Connections::beside_stream`).
+    pub tap: Option<crate::stream::Tap>,
 }
 
 /// A loaded, sandboxed script with its `ctx`.
@@ -125,6 +129,7 @@ impl Engine {
             connections,
             timeout,
             providers,
+            tap,
         } = spec;
         let code = crate::models::read_text(path).map_err(|e| {
             DeskError::ConfigInvalid(format!(
@@ -147,7 +152,7 @@ impl Engine {
         install_timeout_hook(&lua, deadline.clone(), timeout, path)?;
         let ctx =
             host_api(&lua, &device, params, log.clone(), providers.clone()).map_err(internal)?;
-        connection_apis(&lua, &ctx, device.id, connections, providers).map_err(internal)?;
+        connection_apis(&lua, &ctx, device.id, connections, providers, tap).map_err(internal)?;
 
         let engine = Engine {
             lua,
@@ -613,19 +618,25 @@ fn host_api(
     Ok(ctx)
 }
 
-/// One host API per connection kind: `ctx.serial`, `ctx.sigrok`.
+/// One host API per connection kind: `ctx.serial`, `ctx.sigrok`, `ctx.video`.
 fn connection_apis(
     lua: &Lua,
     ctx: &Table,
     device: &str,
     connections: &Connections,
     providers: Arc<Registry>,
+    tap: Option<crate::stream::Tap>,
 ) -> mlua::Result<()> {
     ctx.set("serial", serial::serial_api(lua, connections.port.clone())?)?;
     let sigrok = connections.sigrok.as_deref().cloned();
     ctx.set(
         "sigrok",
-        sigrok::sigrok_api(lua, device, sigrok, providers)?,
+        sigrok::sigrok_api(lua, device, sigrok, providers.clone())?,
+    )?;
+    let video = connections.video.as_deref().cloned();
+    ctx.set(
+        "video",
+        video::video_api(lua, device, video, providers, tap)?,
     )?;
     Ok(())
 }
@@ -777,6 +788,7 @@ mod tests {
             connections: &Connections::default(),
             timeout: Duration::from_millis(100),
             providers: Arc::new(Registry::new(Default::default(), dir.path().to_path_buf())),
+            tap: None,
         })
         .unwrap();
         let slow = engine

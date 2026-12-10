@@ -242,6 +242,10 @@ pub struct StreamArgs {
     /// Stop after this much payload, e.g. 100MB (rounded up to whole units)
     #[arg(long, value_name = "SIZE")]
     pub bytes: Option<String>,
+    /// Stay live: when the reader of stdout falls behind, skip whole blocks (one image each in
+    /// `mjpeg`) instead of queueing them, so it always gets the newest data. For live viewers
+    #[arg(long, conflicts_with = "discard")]
+    pub latest: bool,
 }
 
 #[derive(Debug, Args)]

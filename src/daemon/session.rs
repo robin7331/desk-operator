@@ -127,6 +127,12 @@ impl Sessions {
         lock(&self.streams).get(device).map(|h| h.busy())
     }
 
+    /// The device's running stream, for a command that takes from it instead of opening the
+    /// device (see `Bench::run`): `None` while it isn't running or not described yet.
+    pub fn tap(&self, device: &str) -> Option<crate::stream::Tap> {
+        lock(&self.streams).get(device).and_then(|h| h.tap())
+    }
+
     /// Subscribe to a stream: join the device's running one with the same key, or start it with
     /// `start` (spawned; it gets the new hub). Waits for the header. A device that streams
     /// something else refuses.

@@ -75,8 +75,8 @@ the first failure only.
 |---|---|
 | `device_not_found`, `device_ambiguous` | Check `desk schema`; ask the user which device they meant |
 | `no_power_path` | The device has no power binding; tell the user |
-| `provider_unreachable` | Report it (Home Assistant offline, bad token, `sigrok-cli` not installed: the hint says how to get it). Retry at most once |
-| `endpoint_unavailable` | That outlet or entity is offline or unknown, or a sigrok device is not found or busy (another program holds it), or the device is busy with a stream (`busy: it is streaming`; other commands work again when it ends). Report it; don't retry in a loop |
+| `provider_unreachable` | Report it (Home Assistant offline, bad token, `sigrok-cli`, `v4l2-ctl` or `ffmpeg` not installed: the hint says how to get them; cameras work on Linux only). Retry at most once |
+| `endpoint_unavailable` | That outlet or entity is offline or unknown, or a sigrok device is not found or busy (another program holds it), or a camera is busy (another program streams from it) or gone, or the device is busy with a stream (`busy: it is streaming`; other commands work again when it ends; a camera's snapshot during its live stream fails like that only when it asks for another size), or a camera's `freeze on` found no live stream running ("no live stream runs"). Report it; don't retry in a loop |
 | `state_unknown` | Toggle isn't possible here; ask whether they want `on` or `off` |
 | `verify_failed` | The command was sent but not confirmed. Report it; don't repeat it blindly |
 | `timeout` | Report it with the message; the device may be in an intermediate state, so check `power status`. A stream ends with `timeout` when its source sent nothing for 10 s |
@@ -175,6 +175,29 @@ with `desk get`, `desk set` and `desk watch` like any other device. Each reading
 `desk provider test sigrok` show whether sigrok is there. A second capture on the same device
 waits while the daemon runs, and otherwise fails as busy (`endpoint_unavailable`): don't retry it
 in a loop. A sigrok call failing with `script_failed` carries sigrok's own message; show it.
+
+Cameras and microscope cameras (V4L2, Linux) work through `v4l2-ctl` and `ffmpeg`. To **look**
+at something (the board under the microscope), take a snapshot and read the image file:
+
+```sh
+desk do scope snapshot --output /tmp/look.jpg --json        # then open data.file and look at it
+desk do scope snapshot resolution=1920x1080 --json         # smaller, quicker to look at
+desk do scope record duration=10s --output clip.mkv --json # a video
+desk get scope --json                                      # brightness, exposure, focus, ...
+```
+
+A snapshot works while the user's live view runs (`desk stream scope live --latest | mpv …`; see
+`docs/video.md` for the mpv options that keep it live): it takes
+the next image of that stream (`data.meta.from` is `stream`), at the stream's size. Don't stop a
+live view to take one. Camera controls (`desk set scope brightness 60`) change the picture the
+user sees: ask first, like any setting.
+
+`desk set scope freeze on` holds the live view's picture (`off`: live again at once; `desk get
+scope freeze` says whether it is frozen). While frozen, every viewer and every snapshot gets that
+same still image, so a snapshot then shows exactly what the user sees; a recording records the
+still. Only while the live view runs: without it, `freeze on` fails with `endpoint_unavailable`
+("no live stream runs") and `freeze` reads `false`; it ends with the stream. Don't freeze or
+unfreeze the user's view unasked.
 
 ## Safety
 

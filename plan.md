@@ -1133,6 +1133,55 @@ Model format, next to values, settings and actions:
 - A shared-memory transport, network access, triggers inside a stream, protocol decoding, a
   viewer, cameras (`frames` content gets its rules with the first camera).
 
+## M10 — Video cameras (2026-12-09)
+
+**Goal:** "look under the microscope": an agent grabs a frame from a USB camera and looks at it;
+images and videos go to a chosen path at a chosen size, with all of the camera's controls
+reachable; a live view for a viewer on another monitor, while images keep working. USB (UVC)
+only, Linux only (V4L2). First model: the Bresun 4K Max microscope camera.
+
+- **Connection kind `video`**, run like sigrok through external programs with command lines desk
+  builds and checks: `v4l2-ctl` (controls, formats, `--info`) and `ffmpeg` (images, recordings,
+  the live stream). The implicit backend `video` uses both on PATH; `[providers.<id>] kind =
+  "video"` names others (`v4l2_ctl`, `ffmpeg`, `timeout`). On macOS and Windows a binding fails
+  with `provider_unreachable` (the code is cfg-gated and builds everywhere).
+- **Binding.** The model gives `usb_vid`/`usb_pid`; the bench picks the unit with `serial_number`,
+  `usb_path` or `device`. desk resolves them through sysfs (`/sys/class/video4linux`, overridable
+  with `DESK_SYSFS_ROOT` for tests) to the node that captures video (not the metadata node).
+  `desk provider endpoints video` lists the cameras.
+- **`ctx.video`**: `info`, `controls`, `get`, `set` (names and ranges checked against the camera),
+  `formats`, `grab` (an MJPEG frame stored as the camera's own JPEG; PNG through ffmpeg; `skip`),
+  `record` (MJPEG copied into Matroska, or H.264; a duration, the size cap, cancel), `stream`.
+- **Stream content `mjpeg`** (well-known): every unit and block is one whole JPEG, cut on the
+  segment structure; the header gives `width`, `height`, `fps` and `unit_size` 0. The payload is a
+  plain MJPEG elementary stream that ffmpeg and mpv read (`-f mjpeg`).
+- **Sharing a running stream.** A camera streams to one process. The hub keeps a tap on its
+  running stream; a command whose bindings can share the device (`Connections::beside_stream`:
+  only `video`) runs beside the stream instead of failing busy, and `grab`/`record` take the
+  stream's images. Generic: bench.rs asks the connections, not the kind.
+
+- [x] `video` binding, backends, provider (`test`, `endpoints`), sysfs resolution
+- [x] `ctx.video` with timeouts; the checked command lines; classification of busy, gone, no permission
+- [x] `mjpeg` content: description, one image per block, `desk stream --bytes` by whole images
+- [x] The hub's tap; commands beside a camera stream; grab and record from it
+- [x] Fakes (`v4l2-ctl`, `ffmpeg`, sysfs) and tests (`tests/video.rs`)
+- [x] `bresun/4k-max` with its fake-device test; smoke test on the real camera (read-only:
+      controls read, snapshots, recordings, the live view with mpv, a snapshot during it)
+- [x] Docs (`docs/video.md`, scripting, model format, streaming, models/README) and skills
+- [x] Freeze (2026-12-10): `ctx.video.freeze(on)`/`frozen()`, held in the running stream's sink
+      (reached through the tap), so it ends with the stream. The camera keeps streaming and its
+      images are dropped (unfreeze is instant, no backlog, the stall timeout still watches the
+      camera); the held image goes out again every 100 ms (or at a lower `fps`); a grab returns it,
+      a recording repeats it. `freeze on` without a stream is `endpoint_unavailable`. The Bresun
+      maps its `freeze` setting onto it. Tests: `src/stream` units, `tests/video.rs`,
+      `tests/model_bresun_4k_max.rs`; not yet tried on the real camera
+
+### Not in M10
+
+- Cancel finalizing a recording: a cancelled recording keeps nothing, like every capture.
+- Non-USB cameras by name, cameras on macOS/Windows, H.264 from the camera itself, audio.
+- The camera's private registers (see `models/bresun/README.md`).
+
 ## After M6 (rough order, re-evaluate each time)
 
 1. **Config editing from the CLI:** `device add`, `device power <dev>` with interactive provider/entity pickers (`toml_edit`, `inquire`)

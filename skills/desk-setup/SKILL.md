@@ -31,6 +31,7 @@ desk schema --json       # data.config.path: where desk.toml goes; data.devices:
 desk model list --json   # the products desk already knows
 desk port list --json    # USB serial ports right now
 desk sigrok drivers --json   # sigrok backends (sigrok-cli) and their drivers, if sigrok is installed
+desk provider endpoints video --json   # USB cameras (Linux, needs v4l2-ctl and ffmpeg)
 ```
 
 `data.config.ok` is `false` until there's a valid `desk.toml`. If the file is missing, you'll create
@@ -135,6 +136,13 @@ same driver. If no backend has the model's driver, desk says so (`config_invalid
 model's `build` link: tell the user where the build comes from and let them install it. On Linux,
 a device that isn't found may need sigrok's or the vendor's udev rules. `desk provider test
 <backend> --json` checks a backend; see `docs/sigrok.md` in the project.
+
+**A camera** (the model's binding has `video = { … }`; Linux only) needs `v4l2-ctl` (v4l-utils)
+and `ffmpeg`, installed by the user, and the user in the `video` group. `desk provider endpoints
+video --json` lists the cameras: with only one of this model plugged in, nothing more is needed;
+otherwise bind it by the USB port (`camera = { video = { usb_path = "3-2.1" } }`, the key is the
+model's capability) or by `serial_number` when units have different ones. Don't use
+`/dev/videoN`: the numbers change between boots. See `docs/video.md` in the project.
 
 **c. Ask for limits.** Whatever can output power or heat gets the user's own limits, which desk then
 enforces on every command. `desk device show <device> --json` lists each setting's range. A device

@@ -4,6 +4,7 @@
 mod home_assistant;
 mod mock;
 mod sigrok;
+mod video;
 
 use std::collections::HashMap;
 use std::path::{Path, PathBuf};
@@ -22,11 +23,19 @@ use crate::power::PowerSwitch;
 use crate::source::VoltageSource;
 
 /// Provider kinds this build knows, as used in `kind = "..."`.
-pub const KINDS: &[&str] = &[home_assistant::KIND, mock::KIND, crate::sigrok::KIND];
+pub const KINDS: &[&str] = &[
+    home_assistant::KIND,
+    mock::KIND,
+    crate::sigrok::KIND,
+    crate::video::KIND,
+];
 
 /// Providers that exist without configuration (id, kind), built like a configured one with no
 /// settings. A `[providers.<id>]` of the same id replaces it.
-const IMPLICIT: &[(&str, &str)] = &[(crate::sigrok::IMPLICIT, crate::sigrok::KIND)];
+const IMPLICIT: &[(&str, &str)] = &[
+    (crate::sigrok::IMPLICIT, crate::sigrok::KIND),
+    (crate::video::IMPLICIT, crate::video::KIND),
+];
 
 /// The providers that exist without configuration, as (id, kind).
 pub fn implicit() -> impl Iterator<Item = (&'static str, &'static str)> {
@@ -157,6 +166,9 @@ fn build(id: &str, cfg: &ProviderConfig, ctx: &BuildContext) -> Result<Arc<dyn P
         mock::KIND => Ok(Arc::new(mock::MockProvider::new(id, &settings)?)),
         crate::sigrok::KIND => Ok(Arc::new(sigrok::SigrokProvider(
             crate::sigrok::Backend::configured(id, cfg, ctx)?,
+        ))),
+        crate::video::KIND => Ok(Arc::new(video::VideoProvider(
+            crate::video::Backend::configured(id, cfg, ctx)?,
         ))),
         other => Err(DeskError::ConfigInvalid(format!(
             "provider `{id}`: unknown kind `{other}`"

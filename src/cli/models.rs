@@ -314,6 +314,7 @@ fn spec_for<'a>(
         connections,
         timeout: Duration::from_secs(5),
         providers: providers.clone(),
+        tap: None,
     }
 }
 

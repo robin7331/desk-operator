@@ -148,16 +148,16 @@ channels   = { type = "string", default = "D0,D1,D2,D3,D4,D5,D6,D7" }
 
 | Field | Meaning |
 |---|---|
-| `content` | what the bytes are (required; lowercase letters, digits, `_`). `logic` is well-known: the driver's description must give `unit_size` (bytes per sample, 1 to 8), `samplerate` and `channels`, the names in **bit order** (the first is bit 0 of a sample). Any other name is the model's own, and its bytes are opaque to desk |
+| `content` | what the bytes are (required; lowercase letters, digits, `_`). `logic` is well-known: the driver's description must give `unit_size` (bytes per sample, 1 to 8), `samplerate` and `channels`, the names in **bit order** (the first is bit 0 of a sample). `mjpeg` is well-known too: every unit is one whole JPEG image (units differ in size, `unit_size` is 0), and the description gives `width` and `height` (`fps` optional); `ctx.video.stream` fills it. Any other name is the model's own, and its bytes are opaque to desk |
 | `doc` | what it delivers |
 | `args` | its arguments, declared like an action's (required unless they have a `default` or are `optional`) |
 
 A capability may have only streams. The driver's `stream(ctx, name, args)` describes the data
 once with `ctx.describe{ into = ctx.output, … }`, then fills `ctx.output` until the source ends
 (see [`scripting.md`](scripting.md)). A user's config can't change a stream's `content`. Streams
-came with desk 0.4, like `produces`.
+came with desk 0.4, like `produces`; `mjpeg` with 0.6.
 
-### Connections: `port` and `sigrok`
+### Connections: `port`, `sigrok` and `video`
 
 A binding says how its driver reaches the device, and the driver can reach nothing else:
 
@@ -165,6 +165,7 @@ A binding says how its driver reaches the device, and the driver can reach nothi
 |---|---|---|---|
 | `port` | a serial port (`ctx.serial`) | `usb_vid`, `usb_pid` | `serial_number`, `path` |
 | `sigrok` | a device that sigrok drives (`ctx.sigrok`, see [`sigrok.md`](sigrok.md)) | `driver` (required), `build` | `conn`, `backend` |
+| `video` | a V4L2 camera (`ctx.video`, see [`video.md`](video.md); Linux) | `usb_vid`, `usb_pid` | `serial_number`, `usb_path`, `device`, `backend` |
 
 ```toml
 [capture]
@@ -175,6 +176,18 @@ sigrok = { driver = "vendor-driver-name", build = "https://…/releases" }
 `driver` is sigrok's driver id (`desk sigrok drivers`). `build` is optional: where a sigrok build
 with this driver comes from when stock sigrok has none. It only appears in hints. `desk model
 check` rejects `conn` and `backend` in a model. `sigrok` came with desk 0.4, like `produces`.
+
+```toml
+[camera]
+script = "driver.lua"
+video  = { usb_vid = 0x0ac8, usb_pid = 0x3420 }
+```
+
+A camera's USB ids are often a chip vendor's generic ones: its driver checks `ctx.video.info().card`
+first and refuses other cameras. A model can't name the unit (`desk model check` rejects the
+per-bench keys). A camera binding (with no `port` or `sigrok` next to it) shares the device with a
+running stream: its commands run while the stream does, and its still images and recordings come
+from that stream ([`video.md`](video.md)). `video` came with desk 0.6.
 
 ### Units
 
@@ -258,6 +271,10 @@ limits = { heater = { setpoint = 380, ch2 = { setpoint = 300 } } }   # a number 
 [devices.la]
 model   = "acme/la-8"
 capture = { sigrok = { conn = "1.23", backend = "acme" } }   # which unit, which sigrok build
+
+[devices.scope]
+model  = "acme/cam-4k"
+camera = { video = { usb_path = "3-2.1" } }                # which camera: the USB port it's in
 ```
 
 Limits are per capability and setting: a number is the maximum, `{ min = …, max = … }` both. A

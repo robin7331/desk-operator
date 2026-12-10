@@ -164,6 +164,23 @@
           },
           "description": "The model is reached through sigrok (ctx.sigrok). `conn` and `backend` are per bench: users add them in their own config."
         },
+        "video": {
+          "type": "object",
+          "additionalProperties": false,
+          "properties": {
+            "usb_vid": {
+              "type": "integer",
+              "minimum": 0,
+              "maximum": 65535
+            },
+            "usb_pid": {
+              "type": "integer",
+              "minimum": 0,
+              "maximum": 65535
+            }
+          },
+          "description": "The model is a V4L2 camera (ctx.video), with the USB ids of the model. `device`, `serial_number`, `usb_path` and `backend` are per bench: users add them in their own config."
+        },
         "timeout": {
           "type": "string",
           "description": "e.g. \"10s\""
@@ -420,7 +437,7 @@
         "content": {
           "type": "string",
           "pattern": "^[a-z0-9_]{1,32}$",
-          "description": "What the bytes are: `logic` (well-known: the driver's description gives unit_size, samplerate and channels in bit order) or another name (opaque to the core)"
+          "description": "What the bytes are: `logic` (well-known: the driver's description gives unit_size, samplerate and channels in bit order), `mjpeg` (well-known: one whole JPEG image per unit; the description gives width, height and fps) or another name (opaque to the core)"
         },
         "doc": {
           "type": "string"

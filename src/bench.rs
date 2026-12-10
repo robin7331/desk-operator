@@ -77,6 +77,7 @@ impl Bench {
                     params,
                     connections,
                     timeout,
+                    None,
                 ))?;
                 (Box::new(sw), timeout)
             }
@@ -123,6 +124,7 @@ impl Bench {
         params: &'a toml::Table,
         connections: &'a Connections,
         timeout: Duration,
+        tap: Option<&crate::stream::Tap>,
     ) -> ScriptSpec<'a> {
         ScriptSpec {
             device: DeviceInfo {
@@ -134,11 +136,22 @@ impl Bench {
             connections,
             timeout,
             providers: self.providers.clone(),
+            tap: tap.cloned(),
         }
     }
 
     /// Build the driver of one catalog entry (nothing is opened yet).
     pub(crate) fn driver(&self, device: &Device, entry: &Entry) -> Result<CapDriver> {
+        self.driver_beside(device, entry, None)
+    }
+
+    /// The same, for a driver that runs beside the device's running stream (`tap`).
+    fn driver_beside(
+        &self,
+        device: &Device,
+        entry: &Entry,
+        tap: Option<&crate::stream::Tap>,
+    ) -> Result<CapDriver> {
         let cap = device.caps.get(&entry.key).ok_or_else(|| {
             DeskError::Internal(format!("`{}` has no `{}`", device.id, entry.key))
         })?;
@@ -163,6 +176,7 @@ impl Bench {
                 params,
                 connections,
                 entry.timeout,
+                tap,
             ))?)),
             (
                 Kind::Declared,
@@ -183,7 +197,7 @@ impl Bench {
                     ..
                 },
             ) => CapDriver::Declared(Box::new(ScriptDriver::load(
-                self.script_spec(device, script, params, connections, entry.timeout),
+                self.script_spec(device, script, params, connections, entry.timeout, tap),
                 &entry.decls,
             )?)),
         })
@@ -223,26 +237,32 @@ impl Bench {
                     .into(),
             });
         }
-        // A stream holds the device: fail at once rather than wait behind it.
-        if let Some(e) = self
-            .sessions
-            .as_ref()
-            .and_then(|s| s.stream_busy(&device.id))
+        // A stream holds the device: fail at once rather than wait behind it, unless every
+        // connection the op needs can share the device with its stream (a camera's controls,
+        // a still image taken from its live stream). Such an op runs beside the stream, without
+        // the device's lock, and its drivers get the stream (`tap`).
+        let mut beside = None;
+        if let Some(sessions) = &self.sessions
+            && let Some(e) = sessions.stream_busy(&device.id)
         {
-            return fail(e);
+            match sessions.tap(&device.id) {
+                Some(tap) if shares_stream(device, cat, &op) => beside = Some(tap),
+                _ => return fail(e),
+            }
         }
         let mains = match self.require_mains(device).await {
             Ok(m) => m,
             Err(e) => return fail(e),
         };
         let run = match &self.sessions {
-            None => self.run_once(device, cat, &op).await,
+            _ if beside.is_some() => self.run_once(device, cat, &op, beside.as_ref()).await,
+            None => self.run_once(device, cat, &op, None).await,
             Some(sessions) => loop {
                 let port = sessions.port(&device.id);
                 let guard = port.lock().await;
                 if !sessions.is_live(&device.id) {
                     // No session can start while we hold the port lock.
-                    let run = self.run_once(device, cat, &op).await;
+                    let run = self.run_once(device, cat, &op, None).await;
                     drop(guard);
                     break run;
                 }
@@ -260,11 +280,17 @@ impl Bench {
     }
 
     /// Open the drivers an op needs, run it, close them (also after errors and timeouts).
-    async fn run_once(&self, device: &Device, cat: &Catalog, op: &Op) -> Run<ops::Outcome> {
+    async fn run_once(
+        &self,
+        device: &Device,
+        cat: &Catalog,
+        op: &Op,
+        tap: Option<&crate::stream::Tap>,
+    ) -> Run<ops::Outcome> {
         let needed = op.entries(cat);
         let mut drivers: Drivers = (0..cat.entries.len()).map(|_| None).collect();
         for i in &needed {
-            match self.driver(device, &cat.entries[*i]) {
+            match self.driver_beside(device, &cat.entries[*i], tap) {
                 Ok(d) => drivers[*i] = Some(d),
                 Err(e) => {
                     return Run {
@@ -505,4 +531,17 @@ async fn session<T>(
     let closed = close_drivers(drivers).await;
     // A failed op keeps its own error: that is the one to act on.
     result.map(|v| (v, closed))
+}
+
+/// Whether every capability an op needs is a script binding whose connections can share the
+/// device with its running stream.
+fn shares_stream(device: &Device, cat: &Catalog, op: &Op) -> bool {
+    let needed = op.entries(cat);
+    !needed.is_empty()
+        && needed.iter().all(|i| {
+            matches!(
+                device.caps.get(&cat.entries[*i].key).map(|c| &c.binding),
+                Some(Binding::Script { connections, .. }) if connections.beside_stream()
+            )
+        })
 }
