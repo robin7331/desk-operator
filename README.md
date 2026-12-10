@@ -111,7 +111,7 @@ keeps owning the device and shares the stream with every program that asks. See
 
 | Device | Type | Status |
 |---|---|---|
-| [Bresun 4K Max](models/bresun/README.md) | Microscope camera (USB, V4L2; Linux) | community |
+| [Bresun 4K Max](models/bresun/README.md) | Microscope camera (USB, V4L2; Linux) | tested |
 | [FNIRSI DPS-150](models/fnirsi/README.md) | Power supply | community |
 | [FNIRSI IPS3608](models/fnirsi/README.md) | Power supply | tested |
 | [OWON OEL1515](models/owon/README.md) | DC load | community |

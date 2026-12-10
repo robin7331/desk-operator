@@ -5,7 +5,8 @@
 id       = "bresun/4k-max"
 name     = "Bresun 4K Max"
 requires = "desk-operator >= 0.5"
-status   = "community"
+status   = "tested"
+tested   = ["firmware V107 (Dec 2026)"]
 sources  = [
   "https://bresun.net/products/bresun-mc01-4k-max-high-definition-industrial-camera-hdmi-usb-4k-60-30fps-for-mobile-phone-repair-microscope-hd-camera-tools",
   "https://drive.google.com/file/d/1Sb0UVMAFFwiIstk-l6Tl9d-7yxiBz079/view",

@@ -100,6 +100,17 @@ On the tested unit (firmware V107, read over USB as `HICAM  SoftWare:V107`), Lin
   completeness.
 - `hue` once read back -1 and reads 3 on the tested unit (default 50): it isn't an image control
   on this firmware (next section).
+- Smoke test: every setting reads back what was set. brightness, contrast, saturation and
+  sharpness visibly change the picture; gain shows no change while auto exposure is on (the
+  camera compensates); flicker can only show under flickering light; focus as above.
+- **Settings made over USB are not kept**: after a mains cycle the camera starts with its own
+  settings (those of its on-screen menu) again. Until something is written over USB, readback
+  shows the defaults (50) whatever the camera really uses: on the tested unit the picture's
+  saturation matched a USB value of about 39 while `saturation` read 50. Writing a value makes
+  readback true from then on.
+- From mains on, the camera shows up over USB after about 10 s.
+- The live view: `freeze` and snapshots during a live stream were tested; two snapshots 1.5 s
+  apart while frozen were identical.
 
 ## Known gaps
 

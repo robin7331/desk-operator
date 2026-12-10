@@ -1174,7 +1174,10 @@ only, Linux only (V4L2). First model: the Bresun 4K Max microscope camera.
       camera); the held image goes out again every 100 ms (or at a lower `fps`); a grab returns it,
       a recording repeats it. `freeze on` without a stream is `endpoint_unavailable`. The Bresun
       maps its `freeze` setting onto it. Tests: `src/stream` units, `tests/video.rs`,
-      `tests/model_bresun_4k_max.rs`; not yet tried on the real camera
+      `tests/model_bresun_4k_max.rs`; tried on the real camera (2026-12-10)
+- [x] Smoke test of `bresun/4k-max` on the real camera (firmware V107, 2026-12-10): every setting
+      read back, snapshots and recordings, the live stream with `--latest`, snapshots beside it,
+      freeze, and a mains cycle (camera back over USB after about 10 s; USB settings not kept)
 
 ### Not in M10
 
