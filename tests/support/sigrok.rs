@@ -33,8 +33,13 @@ use tempfile::TempDir;
 pub fn program() -> PathBuf {
     static BUILD: Mutex<()> = Mutex::new(());
     let exe = std::env::current_exe().unwrap();
-    // target/<profile>/deps/<test> -> target/<profile>/examples/fake-sigrok-cli
-    let profile = exe.parent().and_then(Path::parent).unwrap();
+    // target/<profile>/deps/<test>, or (newer cargo) target/<profile>/build/<pkg>/<hash>/out/<test>
+    // -> target/<profile>/examples/<name>
+    let profile = exe
+        .ancestors()
+        .find(|a| a.join("examples").is_dir())
+        .or_else(|| exe.parent().and_then(Path::parent))
+        .unwrap();
     let path = profile
         .join("examples")
         .join(format!("fake-sigrok-cli{}", std::env::consts::EXE_SUFFIX));

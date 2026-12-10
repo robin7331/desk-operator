@@ -151,11 +151,11 @@ impl Call {
     }
 }
 
-fn runtime(function: &str, message: String) -> mlua::Error {
+pub(super) fn runtime(function: &str, message: String) -> mlua::Error {
     mlua::Error::runtime(format!("{function}: {message}"))
 }
 
-fn table(req: Value, function: &str, example: &str) -> mlua::Result<Table> {
+pub(super) fn table(req: Value, function: &str, example: &str) -> mlua::Result<Table> {
     match req {
         Value::Table(t) => Ok(t),
         _ => Err(mlua::Error::runtime(format!(
@@ -165,7 +165,7 @@ fn table(req: Value, function: &str, example: &str) -> mlua::Result<Table> {
 }
 
 /// A duration from Lua: milliseconds (number) or a string like "2s".
-fn lua_duration(what: &str, v: &Value) -> std::result::Result<Duration, String> {
+pub(super) fn lua_duration(what: &str, v: &Value) -> std::result::Result<Duration, String> {
     let d = match v {
         Value::Integer(ms) if *ms > 0 => Duration::from_millis(*ms as u64),
         Value::Number(ms) if *ms > 0.0 && ms.is_finite() => {
@@ -188,7 +188,7 @@ fn lua_duration(what: &str, v: &Value) -> std::result::Result<Duration, String> 
     Ok(d)
 }
 
-fn lua_count(what: &str, v: &Value) -> std::result::Result<u64, String> {
+pub(super) fn lua_count(what: &str, v: &Value) -> std::result::Result<u64, String> {
     match v {
         Value::Integer(n) if *n > 0 => Ok(*n as u64),
         Value::Number(n) if *n >= 1.0 && n.fract() == 0.0 && *n < 9.0e15 => Ok(*n as u64),
@@ -196,12 +196,12 @@ fn lua_count(what: &str, v: &Value) -> std::result::Result<u64, String> {
     }
 }
 
-fn lua_err(e: mlua::Error) -> String {
+pub(super) fn lua_err(e: mlua::Error) -> String {
     e.to_string()
 }
 
 /// Refuse keys that aren't in `keys`.
-fn only(t: &Table, keys: &[&str]) -> std::result::Result<(), String> {
+pub(super) fn only(t: &Table, keys: &[&str]) -> std::result::Result<(), String> {
     for pair in t.pairs::<Value, Value>() {
         let (k, _) = pair.map_err(lua_err)?;
         let known = match &k {

@@ -1,13 +1,15 @@
 //! Connections: what a script binding may open to reach its device. One field per connection
-//! kind (a serial `port`, a `sigrok` device); its host API lives in `src/script/<kind>.rs`, and a
+//! kind (a serial `port`, a `sigrok` device, a `video` camera); its host API lives in `src/script/<kind>.rs`, and a
 //! backend it runs through is a provider whose endpoints are used as this connection key.
 
 use serde::Serialize;
 
 use crate::serial::PortSpec;
 use crate::sigrok::SigrokSpec;
+use crate::video::VideoSpec;
 
-/// Every connection a script binding has. Serialised flat into the binding (`port`, `sigrok`).
+/// Every connection a script binding has. Serialised flat into the binding (`port`, `sigrok`,
+/// `video`).
 #[derive(Debug, Clone, Default, PartialEq, Serialize)]
 pub struct Connections {
     /// The only serial port this script may open (`ctx.serial.open`).
@@ -16,6 +18,9 @@ pub struct Connections {
     /// The only sigrok device this script may capture from (`ctx.sigrok`).
     #[serde(skip_serializing_if = "Option::is_none")]
     pub sigrok: Option<Box<SigrokSpec>>,
+    /// The only camera this script may use (`ctx.video`).
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub video: Option<Box<VideoSpec>>,
 }
 
 /// A provider a connection runs through, and the provider kind it must have.
@@ -27,7 +32,7 @@ pub struct BackendRef<'a> {
 
 impl Connections {
     /// The binding keys of the connections, in order.
-    pub const KEYS: &[&str] = &["port", "sigrok"];
+    pub const KEYS: &[&str] = &["port", "sigrok", "video"];
 
     /// Take the connection keys out of a script binding's table.
     pub fn take(t: &mut toml::Table) -> Result<Connections, String> {
@@ -47,7 +52,20 @@ impl Connections {
                 return Err("`sigrok` must be a table, e.g. { driver = \"demo\" }".into());
             }
         };
-        Ok(Connections { port, sigrok })
+        let video = match t.remove("video") {
+            None => None,
+            Some(toml::Value::Table(v)) => Some(Box::new(VideoSpec::try_from(v)?)),
+            Some(_) => {
+                return Err(
+                    "`video` must be a table, e.g. { usb_vid = 0x1234, usb_pid = 0x5678 }".into(),
+                );
+            }
+        };
+        Ok(Connections {
+            port,
+            sigrok,
+            video,
+        })
     }
 
     /// What `Binding::describe` adds after the script, e.g. ` on <port> with sigrok demo`.
@@ -59,6 +77,9 @@ impl Connections {
         if let Some(sigrok) = &self.sigrok {
             s.push_str(&format!(" with {sigrok}"));
         }
+        if let Some(video) = &self.video {
+            s.push_str(&format!(" with {video}"));
+        }
         s
     }
 
@@ -67,6 +88,9 @@ impl Connections {
     pub fn check_model(binding: &toml::Table) -> Result<(), String> {
         if let Some(t) = binding.get("sigrok") {
             crate::sigrok::check_model_table(t)?;
+        }
+        if let Some(t) = binding.get("video") {
+            crate::video::check_model_table(t)?;
         }
         Ok(())
     }
@@ -80,7 +104,21 @@ impl Connections {
                 kind: crate::sigrok::KIND,
             });
         }
+        if let Some(b) = self.video.as_ref().and_then(|v| v.backend.as_deref()) {
+            out.push(BackendRef {
+                provider: b,
+                kind: crate::video::KIND,
+            });
+        }
         out
+    }
+
+    /// Whether a command may run while the device's stream holds it: true when every
+    /// connection can share the device with a running stream. A camera can (its controls work
+    /// while it streams, and still images and recordings take the frames of the running stream);
+    /// a serial port or a sigrok device can't. Without any connection, no.
+    pub fn beside_stream(&self) -> bool {
+        self.video.is_some() && self.port.is_none() && self.sigrok.is_none()
     }
 
     /// Whether these connections run through provider `id`.
@@ -95,6 +133,24 @@ mod tests {
 
     fn t(s: &str) -> toml::Table {
         toml::from_str(s).unwrap()
+    }
+
+    #[test]
+    fn only_cameras_run_beside_a_stream() {
+        let c = |s: &str| Connections::take(&mut t(s)).unwrap();
+        let cam = c("video = { usb_vid = 1, usb_pid = 2, backend = \"cams\" }");
+        assert!(cam.beside_stream());
+        assert_eq!(
+            cam.backends(),
+            [BackendRef {
+                provider: "cams",
+                kind: crate::video::KIND
+            }]
+        );
+        assert!(!c("video = { usb_vid = 1 }\nport = { usb_vid = 1 }").beside_stream());
+        assert!(!c("sigrok = { driver = \"demo\" }").beside_stream());
+        assert!(!c("script = \"x.lua\"").beside_stream());
+        assert!(Connections::take(&mut t("video = { nope = 1 }")).is_err());
     }
 
     #[test]

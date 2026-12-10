@@ -58,6 +58,7 @@ function state(ctx) ... end -- optional
 | `ctx.describe{ into = ctx.output, … }` | Say what a stream's bytes are, once before the first byte (see *Streams*) |
 | `ctx.serial` | The binding's serial port (see *Serial ports*) |
 | `ctx.sigrok` | The binding's sigrok device (see *sigrok devices*) |
+| `ctx.video` | The binding's camera (see *Video cameras*) |
 
 A power handle `p` (both `p:on()` and `p.on()` work):
 
@@ -251,6 +252,119 @@ device that forgot it is reported (`verify_failed`, or "not confirmed" when `rea
 out). A sigrok device that forgets its config between runs of `sigrok-cli` should not declare
 settings at all. Failures are the same as for `acquire`; an unknown key, a group the device
 doesn't have and every other refusal come as `script_failed` with sigrok's own text.
+
+## Video cameras (`ctx.video`)
+
+A script binding can name **one** V4L2 camera (Linux). desk runs `v4l2-ctl` and `ffmpeg` for it;
+the script never names a program, a path, a node or raw arguments ([`video.md`](video.md) says how
+desk finds the programs and the camera):
+
+```toml
+camera = { script = "drivers/cam.lua", video = { usb_vid = 0x0ac8, usb_pid = 0x3420 } }
+# per bench, in desk.toml: video = { usb_path = "3-2.1" } (or serial_number, device, backend)
+```
+
+| | |
+|---|---|
+| `ctx.video.info()` | `{ node, card, driver, bus_info, usb_vid, usb_pid, serial_number, manufacturer, product, usb_path, streaming }` (`card` is V4L2's card name: check it first when the USB id is a generic one; `streaming`: the device's stream runs, so images come from it) |
+| `ctx.video.controls()` | The camera's controls: a list of `{ name, type, min, max, step, default, value, inactive, flags, menu }`; `type` is V4L2's (`int`, `bool`, `menu`, …), `menu` a list of `{ index, name }` |
+| `ctx.video.get{ "brightness", … }` | `{ brightness = 50, … }`; a `bool` control as a boolean |
+| `ctx.video.set{ brightness = 60, … }` | Change controls in one `v4l2-ctl` run. Returns nothing |
+| `ctx.video.formats()` | A list of `{ pixelformat, fourcc, width, height, fps }` (`pixelformat`: `"mjpeg"`, `"yuyv"`, or the fourcc in lower case for others) |
+| `ctx.video.grab{ … }` | One still image into an action's file |
+| `ctx.video.record{ … }` | A video of a set duration into an action's file |
+| `ctx.video.stream{ … }` | The camera's MJPEG into a stream with `content = "mjpeg"`, until it is stopped |
+| `ctx.video.freeze(on)` | `true`: hold the picture of the device's running `mjpeg` stream; `false`: live again. Returns nothing |
+| `ctx.video.frozen()` | Whether the device's running stream is frozen (`false` without one) |
+
+Without a `video = { … }` binding, each of them fails with `config_invalid`; on macOS and Windows
+with `provider_unreachable`.
+
+`get` and `set` check every name against `controls()` before `v4l2-ctl` runs (`--get-ctrl=a,b`,
+`--set-ctrl=a=1,b=2`, names sorted), and `set` checks each value against the control's `min`,
+`max` and `step`. A `bool` control takes `true`/`false` (or 0/1), a `menu` control an item's
+index or its name. An unknown name or a value out of range is `script_failed`, before anything
+runs; so is the camera's own refusal, with v4l2-ctl's message.
+
+```lua
+local r = ctx.video.grab{
+  into        = ctx.output,  -- required: an action's ctx.output
+  width       = 3840,        -- with height; default: the largest size (or the running stream's)
+  height      = 2160,
+  pixelformat = "mjpeg",     -- or "yuyv"; default "mjpeg"
+  format      = "jpeg",      -- or "png"; default "jpeg"
+  skip        = 3,           -- frames dropped first; default 0
+  timeout     = "15s",       -- default 15 s
+}
+-- r = { bytes, width, height, fps, pixelformat, from = "camera"|"stream", format, extension }
+```
+
+| `grab` | Becomes |
+|---|---|
+| MJPEG as JPEG | `ffmpeg -f v4l2 -input_format mjpeg -video_size WxH -framerate F -i <node> -map 0:v -c:v copy -f mjpeg pipe:1`; desk cuts the images from its output, drops `skip` of them and keeps the next one **unchanged**, then stops ffmpeg |
+| PNG, or anything from YUYV | `… -i <node> -map 0:v [-vf select=gte(n\,skip)] -frames:v 1 -c:v png\|mjpeg -f image2 -update 1 -y <desk's temporary file>` |
+
+The rate is the highest the camera has at that size and pixel format. A size the camera doesn't
+have is `script_failed`, with the sizes it has.
+
+```lua
+local r = ctx.video.record{
+  into        = ctx.output,
+  duration    = "10s",       -- required: ms or a duration string, at most 24 h
+  width = 1920, height = 1080, pixelformat = "mjpeg",
+  fps         = 60,          -- default: the highest at that size
+  container   = "mkv",       -- or "mp4"; default "mkv"
+  encode      = "copy",      -- or "h264" (libx264); "copy" only into mkv
+  skip        = 3,           -- frames dropped first; default 0
+  timeout     = "40s",       -- default: duration + 20 s
+}
+-- r = { bytes, width, height, fps, pixelformat, from, frames, format, extension, container, encode, duration }
+```
+
+`record` runs `… -i <node> -t <s> -map 0:v [-bsf:v noise=drop=lt(n\,skip)] -c:v copy -f matroska -y
+<file>` (with `h264`: `[-vf select=gte(n\,skip)] -c:v libx264 -preset veryfast -crf 23 -pix_fmt
+yuv420p`, and `-movflags +faststart` for mp4). ffmpeg ends it after the duration; at the size cap
+desk sends it `q` and keeps nothing (`limit_exceeded`); on the timeout, Ctrl-C or a client gone
+away it is killed and nothing is kept.
+
+```lua
+function stream(ctx, name, args)
+  ctx.video.stream{ into = ctx.output, width = 1920, height = 1080 }  -- also pixelformat, fps
+end
+```
+
+`stream` runs the JPEG pipe above (MJPEG only) and passes every whole image as one unit of the
+stream. It describes the stream itself (`width`, `height`, `fps`, `meta.pixelformat`) unless the
+driver did with `ctx.describe` first; then the sizes must agree. It returns `{ images = n }` when
+the stream ends.
+
+**While the device's stream runs** (see [`video.md`](video.md)), `grab` and `record` take its
+images instead of opening the camera (`from = "stream"`): `grab` the next whole image (a PNG is
+converted from it by `ffmpeg -f mjpeg -i pipe:0`), `record` every image for the duration through
+`ffmpeg -f mjpeg -use_wallclock_as_timestamps 1 -i pipe:0 …`. A size, pixel format or rate other
+than the stream's is `endpoint_unavailable` (`busy: it is streaming`).
+
+**Freezing.** `ctx.video.freeze(true)` holds the running stream's last image: desk keeps reading
+the camera and drops its images, and sends the held one again every 100 ms (at most; at the
+stream's `fps` when lower), so every subscriber shows the same picture; `grab` returns that image
+at once, `record` records it repeated. `freeze(false)` passes the camera's next image on at once.
+The state belongs to the running stream (in the daemon), not to the driver or the model: it ends
+with the stream, and a driver reads it back with `ctx.video.frozen()`. Freezing without a running
+`mjpeg` stream (or before its first image) is `endpoint_unavailable`; `freeze(false)` without one
+does nothing. Offer it as a boolean setting with `switches = false`:
+
+```lua
+function read(ctx)  return { freeze = ctx.video.frozen() } end
+function set(ctx, name, value)
+  if name == "freeze" then ctx.video.freeze(value) end
+end
+```
+
+Failures: camera busy (another program streams from it), gone or not allowed
+(`endpoint_unavailable`); no camera or several match the binding (`endpoint_unavailable`,
+`config_invalid`); `v4l2-ctl` or `ffmpeg` missing (`provider_unreachable`); no image within the
+timeout (`timeout`); anything else as `script_failed` with the program's own message. While
+`grab`, `record` or `stream` runs, the call's own timeout is suspended.
 
 ## Drivers of declared capabilities
 

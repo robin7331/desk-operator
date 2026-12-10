@@ -97,6 +97,11 @@ meter or supply that sigrok drives works with `desk get|set|watch`. See
 [`docs/sigrok.md`](docs/sigrok.md), and try it with sigrok's demo device:
 `desk --config examples/sigrok/desk.toml do la capture duration=200ms` or `… get dmm`.
 
+USB cameras and microscopes (V4L2, Linux) work through `v4l2-ctl` and `ffmpeg`: `desk do scope
+snapshot` saves a still image, `desk do scope record duration=10s` a video, `desk get|set` reach
+the camera's controls, and `desk stream scope live` is the live picture as JPEGs, which a viewer
+shows while snapshots keep working. See [`docs/video.md`](docs/video.md).
+
 Other programs get a device's live data from desk at full bandwidth with `desk stream`, for
 example a logic analyzer's samples for your own analyzer: `desk stream la samples | my-tool`. desk
 keeps owning the device and shares the stream with every program that asks. See
@@ -106,6 +111,7 @@ keeps owning the device and shares the stream with every program that asks. See
 
 | Device | Type | Status |
 |---|---|---|
+| [Bresun 4K Max](models/bresun/README.md) | Microscope camera (USB, V4L2; Linux) | tested |
 | [FNIRSI DPS-150](models/fnirsi/README.md) | Power supply | community |
 | [FNIRSI IPS3608](models/fnirsi/README.md) | Power supply | tested |
 | [OWON OEL1515](models/owon/README.md) | DC load | community |

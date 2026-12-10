@@ -67,6 +67,9 @@ struct Summary {
     blocks: u64,
     /// Blocks this client lost because it read too slowly.
     dropped: u64,
+    /// Blocks `--latest` skipped because stdout's reader was still busy with an earlier one.
+    #[serde(skip_serializing_if = "is_zero")]
+    skipped: u64,
     /// The first block's offset (a late joiner's is above 0).
     #[serde(skip_serializing_if = "Option::is_none")]
     first_offset: Option<u64>,
@@ -80,13 +83,14 @@ struct Summary {
 impl Summary {
     fn human(&self) -> String {
         format!(
-            "{} {}: {} bytes, {} units, {} blocks, {} dropped, {:.2} s, {:.1} MB/s ({})\n",
+            "{} {}: {} bytes, {} units, {} blocks, {} dropped, {} skipped, {:.2} s, {:.1} MB/s ({})\n",
             self.device,
             self.stream,
             self.bytes,
             self.units,
             self.blocks,
             self.dropped,
+            self.skipped,
             self.seconds,
             self.mb_per_s,
             match self.ended {
@@ -110,8 +114,9 @@ struct Writer {
 }
 
 impl Writer {
-    fn start() -> Writer {
-        let (tx, mut rx) = tokio::sync::mpsc::channel::<Vec<u8>>(4);
+    /// `latest`: room for one buffer only, and [`Writer::offer`] skips instead of waiting.
+    fn start(latest: bool) -> Writer {
+        let (tx, mut rx) = tokio::sync::mpsc::channel::<Vec<u8>>(if latest { 1 } else { 4 });
         let (give_back, back) = std::sync::mpsc::channel();
         let thread = std::thread::spawn(move || {
             let stdout = std::io::stdout();
@@ -141,6 +146,20 @@ impl Writer {
         match &self.tx {
             Some(tx) => tx.send(buf).await.is_ok(),
             None => false,
+        }
+    }
+
+    /// Hand over a buffer without waiting. `Ok(false)`: the writer is still busy, so the buffer
+    /// was skipped. `Err(())`: stdout is gone.
+    fn offer(&self, buf: Vec<u8>) -> std::result::Result<bool, ()> {
+        use tokio::sync::mpsc::error::TrySendError;
+        match &self.tx {
+            Some(tx) => match tx.try_send(buf) {
+                Ok(()) => Ok(true),
+                Err(TrySendError::Full(_)) => Ok(false),
+                Err(TrySendError::Closed(_)) => Err(()),
+            },
+            None => Err(()),
         }
     }
 
@@ -206,11 +225,13 @@ pub async fn run(config: Option<&Path>, json: bool, a: StreamArgs) -> Result<Rep
         let (err, exit) = refusal(&reply);
         return Ok(finish_error(json, a.discard, err, exit, None));
     }
+    // `unit_size` 0: units of varying size, one per block (`mjpeg`: one JPEG each).
+    let framed = reply["data"]["unit_size"].as_u64() == Some(0);
     let unit = reply["data"]["unit_size"].as_u64().unwrap_or(1).max(1);
     let header_line = line.trim_end().to_string();
     let limit = max_bytes.map(|b| b.div_ceil(unit) * unit);
 
-    let writer = (!a.discard).then(Writer::start);
+    let writer = (!a.discard).then(|| Writer::start(a.latest));
     if a.header || a.frames {
         if a.discard {
             println!("{header_line}");
@@ -232,6 +253,7 @@ pub async fn run(config: Option<&Path>, json: bool, a: StreamArgs) -> Result<Rep
         units: 0,
         blocks: 0,
         dropped: 0,
+        skipped: 0,
         first_offset: None,
         seconds: 0.0,
         mb_per_s: 0.0,
@@ -310,21 +332,50 @@ pub async fn run(config: Option<&Path>, json: bool, a: StreamArgs) -> Result<Rep
             && s.bytes + len as u64 >= l
         {
             done = true;
+            if framed && s.bytes + len as u64 > l {
+                // Whole units only: this one doesn't fit any more.
+                s.ended = Ended::Bytes;
+                break;
+            }
             if !a.frames {
                 take = (l - s.bytes) as usize;
             }
         }
-        s.blocks += 1;
-        s.bytes += take as u64;
         match &writer {
+            Some(w) if a.latest && !done => {
+                if a.frames {
+                    // Blocks skipped here count as lost, like the daemon's drops, so that
+                    // `seq` jumps stay explained.
+                    let lost = u64::from(h.dropped) + s.skipped;
+                    let lost = u32::try_from(lost).unwrap_or(u32::MAX);
+                    buf[28..32].copy_from_slice(&lost.to_le_bytes());
+                }
+                match w.offer(buf) {
+                    Ok(true) => {
+                        s.blocks += 1;
+                        s.bytes += take as u64;
+                    }
+                    Ok(false) => s.skipped += 1,
+                    Err(()) => {
+                        s.ended = Ended::OutputClosed;
+                        break;
+                    }
+                }
+            }
             Some(w) => {
+                s.blocks += 1;
+                s.bytes += take as u64;
                 buf.truncate(pre + take);
                 if !w.send(buf).await {
                     s.ended = Ended::OutputClosed;
                     break;
                 }
             }
-            None => scratch = buf,
+            None => {
+                s.blocks += 1;
+                s.bytes += take as u64;
+                scratch = buf;
+            }
         }
         if done {
             s.ended = Ended::Bytes;
@@ -332,7 +383,7 @@ pub async fn run(config: Option<&Path>, json: bool, a: StreamArgs) -> Result<Rep
         }
     }
     s.seconds = start.elapsed().as_secs_f64();
-    s.units = s.bytes / unit;
+    s.units = if framed { s.blocks } else { s.bytes / unit };
     s.mb_per_s = if s.seconds > 0.0 {
         s.bytes as f64 / 1e6 / s.seconds
     } else {
@@ -356,6 +407,10 @@ pub async fn run(config: Option<&Path>, json: bool, a: StreamArgs) -> Result<Rep
         print!("{}", s.human());
     }
     Ok(Report::printed(0))
+}
+
+fn is_zero(n: &u64) -> bool {
+    *n == 0
 }
 
 /// An error envelope from the daemon (`{ ok: false, error, exit }`).

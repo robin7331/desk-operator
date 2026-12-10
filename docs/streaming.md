@@ -128,9 +128,13 @@ desk stream la samples --header > samples.bin    # the header line first
 desk stream la samples --frames | my-program     # frames with seq, offset and drops (below)
 desk stream la samples --discard --duration 5s   # read without writing: throughput
 desk stream la samples --bytes 100MB > x.bin     # stop after 100 MB (whole samples)
+desk stream scope live --latest | mpv --demuxer-lavf-format=mjpeg --untimed -   # a live picture
 ```
 
 - The payload never goes to a terminal: redirect stdout or use `--discard`.
+- `--latest` (for live viewers): when the reader of stdout is still busy, whole blocks are
+  skipped instead of queued, so it always gets the newest data. They are counted in the
+  summary's `skipped`, and with `--frames` in each frame's `dropped`. Not with `--discard`.
 - `--duration` and `--bytes` end it from your side; so does Ctrl-C and a reader of stdout that
   goes away. All of them exit with 0. An error (the source failed, it stalled, the daemon
   stopped) exits with the error's code.
@@ -153,13 +157,14 @@ the usual envelope:
 
 | Field | Meaning |
 |---|---|
-| `content` | What the bytes are. `logic`: samples of logic channels. Any other name is the model's own; its bytes are opaque to desk |
-| `unit_size` | Bytes per unit. For `logic` a unit is a sample, little-endian, with `channels[0]` in bit 0 |
+| `content` | What the bytes are. `logic`: samples of logic channels. `mjpeg`: JPEG images (below). Any other name is the model's own; its bytes are opaque to desk |
+| `unit_size` | Bytes per unit. For `logic` a unit is a sample, little-endian, with `channels[0]` in bit 0. 0 for `mjpeg`: units differ in size |
 | `samplerate`, `channels` | `logic` only: samples per second, and the channel names in bit order |
+| `width`, `height`, `fps` | `mjpeg` only: the images' size, and the rate asked of the camera (`fps` may be missing) |
 | `meta` | Everything else the driver said about its data |
 | `args` | The stream's arguments, defaults filled in |
 | `time` | When the stream started (UTC, RFC 3339). A joiner gets the same header with the same time |
-| `framing`, `block_max` | The frame format (`desk-stream-1`) and the largest payload (1 MiB) |
+| `framing`, `block_max` | The frame format (`desk-stream-1`) and the largest payload (1 MiB; 32 MiB for `mjpeg`) |
 | `channel` | The device channel, when you stream one (`la:2`) |
 
 ### Frames
@@ -178,7 +183,11 @@ payload bytes.
 | 20..28 | `offset` | u64 | its first unit since the start of the stream (samples for `logic`, bytes for `unit_size` 1) |
 | 28..32 | `dropped` | u32 | blocks this subscriber lost so far |
 
-A data block holds whole units, at most 1 MiB. It goes out when it is full or 5 ms after its
+A data block holds whole units, at most 1 MiB. For `mjpeg`, every block is exactly one whole
+JPEG image (SOI to EOI) and goes out at once; `offset` counts images. The payload without frames
+is the images back to back, which ffmpeg and mpv read as an MJPEG stream (`-f mjpeg`,
+`--demuxer-lavf-format=mjpeg`; see [`video.md`](video.md)), and `--bytes` stops before an image
+that wouldn't fit whole. It goes out when it is full or 5 ms after its
 first byte, so a slow source stays live. The last frame is an **end frame**: its `seq` and
 `offset` are the next ones, and its payload is a JSON envelope: `{"ok":true,"data":{"ended":
 "source","bytes":…,"units":…,"blocks":…}}`, or `{"ok":false,"error":{…},"exit":…}`. Then the
@@ -197,6 +206,14 @@ daemon closes the connection.
 - **The stream holds the device.** Meanwhile `get`, `set`, `do` and `watch` for that device fail at
   once with `endpoint_unavailable` ("busy: it is streaming"); other devices are not affected. A
   stream doesn't start while the device is watched.
+- **Except where the connection can share it.** A command whose bindings are all cameras (a
+  `video` connection and no port or sigrok device) runs beside the stream, without waiting for
+  it: V4L2 allows control changes while a camera streams, and `ctx.video.grab` and `record` take
+  their images from the running stream (`ctx.video.info().streaming` is `true`). The rest of the
+  rule stays: one stream per device.
+- **A framed stream can be frozen** (`mjpeg`, through `ctx.video.freeze`): its last image goes
+  out again every 100 ms as new blocks while the source's own images are dropped, until it is
+  unfrozen or ends (see [`video.md`](video.md)). Other streams can't be frozen.
 
 ### Endings
 

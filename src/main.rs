@@ -19,6 +19,7 @@ mod sigrok;
 mod source;
 mod stream;
 mod units;
+mod video;
 
 use clap::error::ErrorKind;
 use clap::{CommandFactory, Parser};

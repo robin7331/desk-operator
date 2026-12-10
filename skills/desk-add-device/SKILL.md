@@ -78,12 +78,19 @@ pack the folder for the user at the end (step 11).
   no model is needed: add a `power` binding to their device and you're done
   (`desk provider endpoints <id> --search …` finds the entity).
 - **How it connects:** USB (CDC-ACM serial, USB-serial adapter, HID, USBTMC), RS-232, LAN,
-  Bluetooth. desk drivers reach a device in one of two ways:
+  Bluetooth. desk drivers reach a device in one of three ways:
   - **serial** (`port = { … }`, `ctx.serial`): the driver speaks the protocol itself;
   - **sigrok** (`sigrok = { driver = … }`, `ctx.sigrok`): sigrok already supports the device
     (stock `sigrok-cli`, or a vendor's sigrok build), and desk runs `sigrok-cli` for it:
     captures (`acquire`), readings (`measure`) and config keys (`get`, `set`). Check `desk
     sigrok drivers --json` and sigrok's device list at https://sigrok.org.
+  - **video** (`video = { usb_vid, usb_pid }`, `ctx.video`): a USB camera or microscope camera
+    that Linux drives (UVC); desk runs `v4l2-ctl` for its controls and `ffmpeg` for still
+    images (`grab`), recordings (`record`) and a live `mjpeg` stream (`stream`). Settings map to
+    V4L2 controls (and an optional `freeze` setting through `ctx.video.freeze`/`frozen`, which
+    holds the live picture in desk); `desk provider endpoints video` and `v4l2-ctl -d /dev/videoN
+    --list-ctrls-menus --list-formats-ext` (read-only) show what the camera has. Model it on
+    `models/bresun/4k-max` and `tests/model_bresun_4k_max.rs` (`docs/video.md`).
 
   Prefer sigrok when it supports the device: no protocol work, for a logic analyzer as for a
   meter, supply or load (see *Captures* and *Meters and supplies*). Each reading or setting
@@ -221,6 +228,8 @@ heater = { port = { serial_number = "…" } }                     # the capabili
 limits = { heater = { setpoint = 200 } }                        # a number = maximum, or { min, max }
 ```
 
+A camera names its unit the same way: `camera = { video = { usb_path = "3-2.1" } }` (or
+`serial_number`, or `device = "/dev/v4l/by-id/…"`; `/dev/videoN` numbers change between boots).
 A sigrok device names its unit and build the same way: `capture = { sigrok = { conn = "…",
 backend = "…" } }` (both optional; `backend` names a `[providers.<id>] kind = "sigrok"` with the
 vendor's `program`).

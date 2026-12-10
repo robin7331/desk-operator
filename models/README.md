@@ -141,6 +141,57 @@ Test it with the fake: with `-O` and no `-o` it writes its pattern (byte `i` is 
 stdout, endlessly with `--continuous`; `b.fake.streams()` are those calls and
 `b.fake.stream_pids()` their processes. `tests/sigrok_streams.rs` has examples.
 
+### Cameras (V4L2)
+
+A USB camera or microscope camera that Linux drives (UVC) is reached through V4L2:
+`video = { usb_vid = 0x…, usb_pid = 0x… }` on its binding, and `ctx.video` in its driver (see
+[`docs/scripting.md`](../docs/scripting.md) and [`docs/video.md`](../docs/video.md)). desk runs
+`v4l2-ctl` and `ffmpeg` with command lines it builds; users pick the unit with `usb_path`,
+`serial_number` or `device` in their config. `desk provider endpoints video` lists the cameras,
+and `v4l2-ctl -d /dev/videoN --list-ctrls-menus --list-formats-ext` shows what one has.
+
+- Check `ctx.video.info().card` in `open()`: cheap cameras share generic USB ids.
+- Settings map to V4L2 controls (`ctx.video.get{ … }` in `read()`, `ctx.video.set{ … }` in
+  `set()`). Leave out controls a firmware misuses, and say why in the vendor README.
+- Still images and recordings are actions with `produces = "file"` (`ctx.video.grab`,
+  `ctx.video.record`); the live picture is a stream with `content = "mjpeg"`
+  (`ctx.video.stream`). While the stream runs, the actions take its images, so an agent can look
+  while a viewer shows the stream.
+- A `freeze` setting (boolean, `switches = false`) can hold the live picture: `ctx.video.freeze(value)`
+  in `set()`, `ctx.video.frozen()` in `read()`. desk keeps that state with the running stream.
+
+```lua
+function open(ctx)
+  if ctx.video.info().card ~= "Acme Cam: Acme Cam" then error("not an Acme Cam") end
+end
+function action(ctx, name, args)
+  local r = ctx.video.grab{ into = ctx.output, width = 1920, height = 1080, skip = 3 }
+  return { format = r.format, extension = r.extension, from = r.from }
+end
+function stream(ctx, name, args)
+  ctx.video.stream{ into = ctx.output, width = 1920, height = 1080 }
+end
+```
+
+Its test uses a fake `v4l2-ctl` and a fake `ffmpeg` (`tests/support/fake_v4l2_ctl.rs`,
+`fake_ffmpeg.rs`, built by `cargo test`) and a fake sysfs. `tests/support/video.rs` sets up the
+bench; give it the camera's real `--list-ctrls-menus` and `--list-formats-ext` output, and assert
+the command lines:
+
+```rust
+#[path = "support/video.rs"]
+mod video;
+
+let b = video::VideoBench::new("[devices.scope]\nmodel = \"acme/cam\"\n");
+b.camera(video::Cam::new(2, "Acme Cam: Acme Cam").usb(0x1234, 0x5678, "1-2").ctrls(CTRLS).formats(FORMATS));
+let out = b.run(&["--json", "set", "scope", "brightness", "60"]);
+assert_eq!(b.v4l2_calls().last().unwrap(), &["-d", "/dev/video2", "--get-ctrl=…"]);
+```
+
+The fakes' scenario (a busy, missing or silent camera, the frame rate, a refused `set`) is
+described at the top of each fake. `tests/model_bresun_4k_max.rs` and `tests/video.rs` have
+examples.
+
 ## Contributing a model
 
 An agent can walk you through all of it: `desk skill install` installs the `desk-add-device` skill

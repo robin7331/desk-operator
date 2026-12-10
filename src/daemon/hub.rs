@@ -19,7 +19,7 @@ use crate::bench::Bench;
 use crate::declared::{self, Val};
 use crate::error::{DeskError, Result};
 use crate::ops::{CapDriver, Catalog, StreamOp};
-use crate::stream::{self, Description, End, Fanout, StreamOutput, Subscription, frame};
+use crate::stream::{self, Description, End, Fanout, StreamOutput, Subscription, Tap, frame};
 
 /// How long a stopped source may take to end before its call is dropped.
 const WIND_DOWN: Duration = Duration::from_secs(2);
@@ -77,6 +77,8 @@ pub struct Hub {
     stop: Mutex<Option<DeskError>>,
     stopping: Notify,
     done: tokio::sync::watch::Sender<bool>,
+    /// Once described: the stream as other commands of the device may take from it.
+    tap: Mutex<Option<Tap>>,
 }
 
 impl Hub {
@@ -92,7 +94,23 @@ impl Hub {
             stop: Mutex::new(None),
             stopping: Notify::new(),
             done: tokio::sync::watch::channel(false).0,
+            tap: Mutex::new(None),
         }
+    }
+
+    /// The running stream for other commands of the device, once it is described.
+    pub fn tap(&self) -> Option<Tap> {
+        lock(&self.tap).clone()
+    }
+
+    fn announce(&self, content: &str, d: &Description, out: &StreamOutput) {
+        *lock(&self.tap) = Some(Tap::new(d.clone(), out.clone()));
+        self.state.send_replace(State::Running(Arc::new(header(
+            self,
+            content,
+            d,
+            SystemTime::now(),
+        ))));
     }
 
     pub fn subscribe(&self) -> Subscription {
@@ -194,18 +212,31 @@ fn header(hub: &Hub, content: &str, d: &Description, time: SystemTime) -> Value 
         data["channel"] = json!(ch);
     }
     data["content"] = json!(content);
-    data["unit_size"] = json!(d.unit_size);
+    // A framed content's units vary in size: one per block.
+    data["unit_size"] = json!(if d.framed { 0 } else { d.unit_size });
     if let Some(r) = d.samplerate {
         data["samplerate"] = json!(r);
     }
     if let Some(c) = &d.channels {
         data["channels"] = json!(c);
     }
+    for (k, v) in [("width", d.width), ("height", d.height)] {
+        if let Some(v) = v {
+            data[k] = json!(v);
+        }
+    }
+    if let Some(f) = d.fps {
+        data["fps"] = json!(f);
+    }
     data["meta"] = Value::Object(d.meta.clone());
     data["args"] = Value::Object(args);
     data["time"] = json!(humantime::format_rfc3339_millis(time).to_string());
     data["framing"] = json!(frame::FRAMING);
-    data["block_max"] = json!(stream::BLOCK_MAX);
+    data["block_max"] = json!(if d.framed {
+        stream::FRAME_MAX
+    } else {
+        stream::BLOCK_MAX
+    });
     json!({ "ok": true, "data": data })
 }
 
@@ -305,12 +336,7 @@ pub async fn run(
                 _ = &mut flusher => {}
                 d = out.described(), if !announced => {
                     announced = true;
-                    hub.state.send_replace(State::Running(Arc::new(header(
-                        &hub,
-                        &content,
-                        &d,
-                        SystemTime::now(),
-                    ))));
+                    hub.announce(&content, &d, &out);
                 }
                 _ = tick.tick() => {
                     if !announced && started.elapsed() >= timeout {
@@ -344,13 +370,9 @@ pub async fn run(
     // A source that described its data and ended at once: its subscribers still get the header.
     if !announced && let Some(d) = out.description() {
         announced = true;
-        hub.state.send_replace(State::Running(Arc::new(header(
-            &hub,
-            &content,
-            &d,
-            SystemTime::now(),
-        ))));
+        hub.announce(&content, &d, &out);
     }
+    *lock(&hub.tap) = None;
     sessions.forget_stream(&hub);
     let (seq, offset) = out.next_position();
     let end = |result: std::result::Result<Value, &DeskError>, urgent: bool| {

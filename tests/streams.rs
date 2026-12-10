@@ -588,6 +588,41 @@ fn a_slow_subscriber_loses_blocks_while_a_fast_one_loses_nothing() {
 }
 
 #[test]
+fn latest_skips_whole_blocks_for_a_slow_reader_instead_of_queueing_them() {
+    let b = Bench::new();
+    let mut viewer = b.spawn(&[
+        "stream",
+        "la",
+        "samples",
+        "rate=10000000",
+        "--latest",
+        "--frames",
+        "--json",
+        "--duration",
+        "3s",
+    ]);
+    // Reads nothing for a while: everything that came meanwhile is skipped, not queued.
+    std::thread::sleep(Duration::from_millis(1500));
+    viewer.read();
+    let (code, out) = viewer.finish();
+    assert_eq!(code, 0);
+    let (_, fs) = frames(&out);
+    check_frames(&fs, 1);
+    let lost = fs.iter().map(|f| f.dropped).max().unwrap_or(0);
+    assert!(lost > 0, "blocks were skipped ({} frames)", fs.len());
+    // What arrives after the pause is live: far fewer bytes than 1.5 s of the source.
+    let after: usize = fs.iter().map(|f| f.payload.len()).sum();
+    assert!(after < 25_000_000, "{after} bytes: nothing piled up");
+}
+
+#[test]
+fn latest_with_discard_is_refused() {
+    let b = Bench::new();
+    let out = b.run(&["stream", "la", "samples", "--latest", "--discard"]);
+    assert_eq!(out.code, 2, "{}", out.stderr);
+}
+
+#[test]
 fn a_failing_source_ends_the_stream_with_its_error() {
     let b = Bench::new();
     let out = b.run(&[

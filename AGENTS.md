@@ -11,9 +11,10 @@ first if the device is off.
 
 **Status:** M0–M5.1 done: mains power via Home Assistant or Lua scripts, the `voltage_source`
 capability (bench power supplies) with Lua drivers and serial ports, a set of models with a
-specified format, agent-ready CLI (`--json`, `schema`, `skill`). Five models so far
+specified format, agent-ready CLI (`--json`, `schema`, `skill`). Six models so far
 (see *Supported devices* in `README.md`): `fnirsi/ips3608`, `fnirsi/dps-150`, `owon/xdm1041`,
-`owon/oel1515`, `sipeed/slogic32u3` (the first one reached through sigrok).
+`owon/oel1515`, `sipeed/slogic32u3` (the first one reached through sigrok), `bresun/4k-max` (the
+first camera).
 **M6, AI skills, done**: `desk skill list|install`, `desk port probe` and the `desk-add-device`
 skill, validated when a fresh session added the XDM1041. Streaming is done: a daemon
 (`desk serve`, started on demand) holds device sessions so `desk watch` streams while other
@@ -26,7 +27,10 @@ core owns), and sigrok as a connection kind (`sigrok-cli` run as a separate prog
 `docs/sigrok.md`). **M8.1**: readings and settings through sigrok (`ctx.sigrok.measure|get|set`
 in a driver's `read()`/`set()`). **M9.1, raw binary streams** (`plan.md`, "M9"): models declare
 streams, a source fills a stream sink, the daemon fans its blocks out to subscribers over its
-socket (`desk stream`, `docs/streaming.md`). Still open: M9.2 (activity),
+socket (`desk stream`, `docs/streaming.md`). **M10, video cameras** (`plan.md`, "M10"): V4L2
+as a connection kind (`v4l2-ctl` and `ffmpeg` run as separate programs, `docs/video.md`), the
+well-known stream content `mjpeg`, and still images and recordings beside a running stream.
+Still open: M9.2 (activity),
 validating the `desk-setup` skill on a real bench, and real installs and serial devices on macOS
 and Windows (roadmap in `plan.md`).
 Keep it lean: build only what the current milestone needs.
@@ -54,14 +58,14 @@ Keep it lean: build only what the current milestone needs.
 | **Model** | What's true for *every unit* of a product ("FNIRSI IPS3608"): driver, USB ids, maximums, docs, tests. Lives in the model library (`models/<vendor>/<model>/`). Never contains anything user-specific (no Home Assistant entities, no bench limits). |
 | **Capability** | A named group of what a device can do, with one driver binding. **Well-known** ones have names and stricter rules fixed by the core: `power` (power_switch, mains) and `source` (voltage_source, bench power supplies). Any other name (`heater`, `meter`, …) is **declared**: the model lists its values, settings and actions, and the core applies its generic rules. |
 | **Value / setting / action** | What a capability declares: a **value** is reported (`temperature`), a **setting** is reported and changeable (`setpoint`), an **action** is done on request (`standby`). Typed (`number` with a unit, `boolean`, `choice`, `string`), with ranges; `switches` marks a physical effect. |
-| **Stream** | The fourth thing a capability declares: live data until stopped (`samples`), with a `content` (`logic` is well-known: `unit_size`, `samplerate`, `channels` in bit order; any other name is opaque) and arguments like an action's. The driver's `stream()` describes it once and fills a stream sink; the daemon cuts it into blocks and fans them out (`desk stream`). |
+| **Stream** | The fourth thing a capability declares: live data until stopped (`samples`), with a `content` (`logic` is well-known: `unit_size`, `samplerate`, `channels` in bit order; `mjpeg` too: one whole JPEG per unit, `width`, `height`, `fps`; any other name is opaque) and arguments like an action's. The driver's `stream()` describes it once and fills a stream sink; the daemon cuts it into blocks and fans them out (`desk stream`). |
 | **Power path** | How a device gets **mains** power. This is not the same as a PSU's **output** (its terminals), which is the `output` setting of `source`. Never mix "power" and "output". |
 | **Capability binding** | One config key per capability: `power`, `source`, or the declared capability's name. Each is a native provider binding or a Lua script. |
-| **Connection** | What a binding may open to reach its device: a serial `port` or a `sigrok` driver (run through `sigrok-cli`); other kinds (LAN, USBTMC, …) when a device needs one. A driver's connection is part of its capability binding. |
-| **Provider** | A configured connection to something that can switch or control many things, such as Home Assistant, a Shelly, a USB relay board, an RF dongle, or a sigrok backend (a `sigrok-cli` program; stock `sigrok-cli` on PATH is the implicit `sigrok`). You configure it once. |
+| **Connection** | What a binding may open to reach its device: a serial `port`, a `sigrok` driver (run through `sigrok-cli`) or a V4L2 camera (`video`, run through `v4l2-ctl` and `ffmpeg`); other kinds (LAN, USBTMC, …) when a device needs one. A driver's connection is part of its capability binding. |
+| **Provider** | A configured connection to something that can switch or control many things, such as Home Assistant, a Shelly, a USB relay board, an RF dongle, or a sigrok backend (a `sigrok-cli` program; stock `sigrok-cli` on PATH is the implicit `sigrok`), or a video backend (`v4l2-ctl` and `ffmpeg`; on PATH: the implicit `video`). You configure it once. |
 | **Endpoint** | One thing a provider can list and control, such as an HA entity `switch.desk_outlet_1`. Providers can list their endpoints, which is what makes pickers possible. |
 | **Binding** | A device's power path. It is either **native** (`{ provider = "ha", entity = "…" }`) or **script** (`{ script = "x.lua" }`). |
-| **Host API** | The Rust functions exposed to Lua scripts (providers, `sleep`, `log`, `clock`, serial ports, sigrok captures, readings and settings). This is the real plugin contract, so keep it small and stable. |
+| **Host API** | The Rust functions exposed to Lua scripts (providers, `sleep`, `log`, `clock`, serial ports, sigrok captures, readings and settings, cameras). This is the real plugin contract, so keep it small and stable. |
 
 ### Power bindings
 
@@ -132,8 +136,9 @@ src/
   output.rs            Report, --json envelope, human tables
   error.rs             DeskError: stable `code()` + `exit_code()` + `hint()` (part of the CLI contract)
   config.rs            load/validate desk.toml, Device, PowerBinding, device resolution
-  connections.rs       Connections: what a script binding may open (`port`, `sigrok`), their
-                       parsing, model check and the backends (providers) they run through
+  connections.rs       Connections: what a script binding may open (`port`, `sigrok`, `video`),
+                       their parsing, model check, the backends (providers) they run through,
+                       and whether they can share a device with its running stream
   model.rs             Capability, Power, PowerState, PowerFeatures
   power.rs             PowerSwitch trait + switch semantics (idempotent, read-back verification)
   source.rs            VoltageSource trait + PSU semantics (limits, setpoints before output, protections)
@@ -141,9 +146,10 @@ src/
   units.rs             the unit table: parsing `330c`, `250mA`, `1.5kΩ`; formatting
   capture.rs           actions that produce a file: the sink (private temp folder, size cap,
                        rename, never overwrite), capture folder, `--output`/`--max-size`, cancel
-  stream/              streams: the description (`logic` rules), the stream sink (blocks of whole
-                       units, flushed when full or 5 ms old), the fan-out with per-subscriber
-                       queues and drop counts; frame.rs = the `desk-stream-1` frame codec
+  stream/              streams: the description (`logic`, `mjpeg` rules), the stream sink (blocks of whole
+                       units, flushed when full or 5 ms old; a framed stream's freeze), the
+                       fan-out with per-subscriber queues and drop counts, the tap other commands
+                       of the device use; frame.rs = the `desk-stream-1` frame codec
   deadline.rs          timeouts that a host function filling a capture can suspend
   ops.rs               a device's catalog of names, get/set/do ops (resolved + checked), running them
   bench.rs             Config + provider Registry; resolves bindings, applies timeouts
@@ -154,14 +160,22 @@ src/
                        running sigrok-cli (the checked command lines of `acquire`, `measure`,
                        `get`, `set`; parsing readings and values); `desk sigrok
                        drivers|show` lives in cli/sigrok.rs, the provider in providers/sigrok.rs
+  video.rs             V4L2 cameras as a connection kind: the `video = { … }` binding, backends
+                       (the implicit `video` = v4l2-ctl + ffmpeg on PATH, `kind = "video"`
+                       providers), finding cameras in sysfs (`DESK_SYSFS_ROOT` for tests),
+                       controls and formats (v4l2-ctl), the checked ffmpeg command lines of
+                       grab/record/stream, the JPEG cutter, and taking images from a running
+                       stream; Linux only (cfg), the provider in providers/video.rs
   models.rs           models: search path, `model.toml` parsing, merge, bundled files
   providers/           Provider trait, lazy Registry, implicit providers, Params helper; mock.rs,
-                       home_assistant.rs, sigrok.rs
+                       home_assistant.rs, sigrok.rs, video.rs
   script/              mlua engine, sandbox, host API (`ctx`), timeout hook; one file per
-                       connection kind's host API: serial.rs (`ctx.serial`), sigrok.rs (`ctx.sigrok`)
+                       connection kind's host API: serial.rs (`ctx.serial`), sigrok.rs (`ctx.sigrok`),
+                       video.rs (`ctx.video`)
   daemon/              `desk serve`: local socket (ipc.rs), JSON-lines protocol, CLI forwarding,
                        `watch` streams; session.rs = live device sessions + per-device lock;
-                       hub.rs = one running binary stream per device (start, join, refuse, end)
+                       hub.rs = one running binary stream per device (start, join, refuse, end;
+                       its tap lets a camera's still images and recordings read it)
   cli/ops.rs           `desk get`, `desk set`, `desk do` (rendering included); left-out arguments
                        list what's possible and end as a usage error
   cli/stream.rs        `desk stream`: the client of a binary stream (payload, `--header`,
@@ -177,6 +191,8 @@ docs/scripting.md      user-facing Lua host API reference: keep it in sync with 
 docs/streaming.md      `desk watch`, `desk stream` (header, frames, drops, throughput), the daemon
                        and its socket protocol (for app authors)
 docs/sigrok.md         sigrok for users: getting it, vendor builds, backends, troubleshooting
+docs/video.md          cameras for users: the programs, picking a camera, images, recordings,
+                       the live stream and viewers, sharing it, troubleshooting
 docs/model-format.md  model format (spec); schemas/ has its JSON Schema (tested
                        against every model in tests/models.rs)
 skills/<name>/         SKILL.md per agent skill (desk-operator, desk-setup, desk-add-device), embedded via
@@ -202,6 +218,9 @@ tests/sigrok_streams.rs streams from sigrok (`acquire{ continuous = true }`): co
                        two subscribers, no child left; the real `demo` driver where installed
 tests/sigrok_values.rs ctx.sigrok.measure|get|set: meters and supplies through `desk get|set|watch`,
                        exact command lines, checks, failures, timeouts; the real `demo` meter
+tests/video.rs         cameras against a fake v4l2-ctl, ffmpeg and sysfs: endpoints, matching,
+                       controls, grab/record command lines and files, timeouts, cancel, failures,
+                       the mjpeg stream with two subscribers and images taken from it, its freeze
 tests/update.rs        `desk update` against a fake release (wiremock); swapping the binary on Unix
 tests/models.rs       model = "…", merging, search path, desk model list|show|check
 tests/model_checks.rs       every model passes the check, and the README lists it with its status
@@ -209,6 +228,8 @@ tests/model_*.rs      one file per protocol family: a driver against a fake devi
 tests/support/models.rs  helpers for those: this checkout's desk with models/ on its search path
 tests/support/sigrok.rs  a bench with a fake sigrok-cli backend (for tests/sigrok.rs and sigrok
                        models); tests/support/fake_sigrok_cli.rs is that fake, a Cargo example
+tests/support/video.rs   a bench with a fake sysfs and the fake v4l2-ctl and ffmpeg
+                       (fake_v4l2_ctl.rs, fake_ffmpeg.rs, Cargo examples) for cameras
 build.rs               bundles models/<vendor>/… into the binary (`bundled:<path>`)
 install.sh, install.ps1  one-line installers: download a release, verify it, offer the skills
 .github/workflows/     ci.yml (fmt, clippy, tests on all three OSes, a build with the minimum

@@ -1,0 +1,73 @@
+#:schema ../../../schemas/model.schema.json
+# Model: true for every Bresun 4K Max (HH-4K MAX) camera, nothing about any particular bench.
+
+[model]
+id       = "bresun/4k-max"
+name     = "Bresun 4K Max"
+requires = "desk-operator >= 0.5"
+status   = "tested"
+tested   = ["firmware V107 (Dec 2026)"]
+sources  = [
+  "https://bresun.net/products/bresun-mc01-4k-max-high-definition-industrial-camera-hdmi-usb-4k-60-30fps-for-mobile-phone-repair-microscope-hd-camera-tools",
+  "https://drive.google.com/file/d/1Sb0UVMAFFwiIstk-l6Tl9d-7yxiBz079/view",
+]
+
+# A UVC camera over USB 2.0. The USB id is a generic Z-Star id set by the firmware (other cheap
+# cameras use it too), and every unit has the serial number "HH-4K MAX_000000": the driver checks
+# the V4L2 card name before anything else, and a bench with more than one such camera tells them
+# apart by `usb_path` (the USB port).
+[camera]
+script  = "driver.lua"
+video   = { usb_vid = 0x0ac8, usb_pid = 0x3420 }
+timeout = "15s"
+
+[camera.params]
+card = "HH-4K MAX: HH-4K MAX"
+
+# The camera's own image controls (V4L2/UVC), as the device reports them. Hue, gamma and
+# backlight compensation are left out on purpose: this firmware uses them as a private register
+# mailbox and a flashing channel (../README.md).
+[camera.settings]
+brightness    = { type = "number", min = 0, max = 100, tolerance = 0.5, switches = false, doc = "image brightness (default 50)" }
+contrast      = { type = "number", min = 0, max = 100, tolerance = 0.5, switches = false, doc = "image contrast (default 50)" }
+saturation    = { type = "number", min = 0, max = 100, tolerance = 0.5, switches = false, doc = "colour saturation (default 50)" }
+gain          = { type = "number", min = 0, max = 100, tolerance = 0.5, switches = false, doc = "sensor gain (default 50)" }
+sharpness     = { type = "number", min = 0, max = 100, tolerance = 0.5, switches = false, doc = "sharpening (default 50)" }
+flicker       = { type = "choice", choices = ["off", "50hz", "60hz"], switches = false, doc = "anti-flicker for lamps on 50 or 60 Hz mains (V4L2 power_line_frequency)" }
+auto_exposure = { type = "choice", choices = ["auto", "manual"], switches = false, doc = "who sets the exposure. The camera reports only `manual` as settable, so desk refuses both changes: from manual it could not come back to auto" }
+exposure      = { type = "number", unit = "s", min = 0.0001, max = 1, tolerance = 0.00005, switches = false, doc = "exposure time in steps of 100 µs; set by the camera while auto_exposure is auto (then only reported)" }
+focus         = { type = "number", min = 0, max = 1280, tolerance = 0.5, switches = false, doc = "lens position (V4L2 focus_absolute). Accepted, but no visible effect on the tested unit" }
+autofocus     = { type = "boolean", switches = false, doc = "continuous autofocus. Accepted, but no visible effect on the tested unit" }
+freeze        = { type = "boolean", switches = false, doc = "hold the live stream's picture (desk's, on the computer, not the camera's HDMI output): every viewer and every snapshot gets the same still image until off, while the camera keeps streaming so `off` is live at once. Only while the `live` stream runs (on without it is refused); off again when the stream ends" }
+
+[camera.actions.snapshot]
+switches = false
+produces = "file"
+doc      = "one still image: the camera's own JPEG (or a PNG); from the live stream while one runs"
+
+[camera.actions.snapshot.args]
+resolution  = { type = "choice", choices = ["3840x2160", "1920x1080", "1280x720", "640x360"], optional = true, doc = "default: 3840x2160, or the live stream's while one runs. YUYV has 1920x1080, 1280x720 and 640x360" }
+format      = { type = "choice", choices = ["jpeg", "png"], default = "jpeg", doc = "jpeg keeps the camera's own image unchanged; png is converted by ffmpeg" }
+pixelformat = { type = "choice", choices = ["mjpeg", "yuyv"], default = "mjpeg", doc = "what the camera sends: mjpeg (all sizes, 60 fps) or uncompressed yuyv (up to 1920x1080, slow)" }
+skip        = { type = "number", min = 0, max = 120, default = 3, doc = "frames dropped first, while the exposure settles (the first frame after opening the camera is often black)" }
+
+[camera.actions.record]
+switches = false
+produces = "file"
+doc      = "a video for a given time: the camera's MJPEG copied into Matroska (no re-encoding), or H.264; from the live stream while one runs"
+
+[camera.actions.record.args]
+duration    = { type = "number", unit = "s", min = 0.1, max = 3600, doc = "how long to record" }
+resolution  = { type = "choice", choices = ["3840x2160", "1920x1080", "1280x720", "640x360"], optional = true, doc = "default: 3840x2160, or the live stream's while one runs" }
+fps         = { type = "number", unit = "Hz", min = 1, max = 60, optional = true, doc = "frames per second the camera has at that size: 60 for mjpeg; yuyv 6 at 1920x1080, 12 at 1280x720, 30 at 640x360 (default: the most)" }
+container   = { type = "choice", choices = ["mkv", "mp4"], default = "mkv", doc = "mkv for copied MJPEG; mp4 needs encode=h264" }
+encode      = { type = "choice", choices = ["copy", "h264"], default = "copy", doc = "copy: the camera's frames as they are (large, cheap); h264: smaller files, needs CPU (4K60 may not keep up)" }
+pixelformat = { type = "choice", choices = ["mjpeg", "yuyv"], default = "mjpeg", doc = "what the camera sends" }
+skip        = { type = "number", min = 0, max = 120, default = 3, doc = "frames dropped first (the first frame after opening the camera is often a broken one at another size)" }
+
+[camera.streams.live]
+content = "mjpeg"
+doc     = "the live picture: one whole JPEG per unit, until stopped (`desk stream <device> live --latest | mpv …`, see docs/video.md)"
+
+[camera.streams.live.args]
+resolution = { type = "choice", choices = ["3840x2160", "1920x1080", "1280x720", "640x360"], default = "1920x1080", doc = "MJPEG at 60 fps" }
