@@ -856,10 +856,10 @@ fn a_live_stream_is_whole_jpegs_and_a_grab_takes_one_while_it_runs() {
         runs,
         "nobody opened the camera again"
     );
-    assert!(
-        one.images().len() > imgs.len(),
-        "the viewers kept getting images"
-    );
+    // Its reader may not have the next image yet on a busy machine: wait for it.
+    wait_until("the viewers to keep getting images", || {
+        one.images().len() > imgs.len()
+    });
 
     one.stop();
     two.stop();
